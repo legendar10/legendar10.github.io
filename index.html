@@ -72,7 +72,7 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 10px;
-      margin-bottom: 16px;
+      margin-bottom: 12px;
     }
     .h2h-summary {
       font-size: 0.9rem;
@@ -81,11 +81,26 @@
     }
     .h2h-summary strong { color: var(--text); }
 
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .pager {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
     input, select, button {
-      padding: 10px 12px;
+      padding: 9px 12px;
       border-radius: 8px;
       border: 1px solid var(--border);
-      font-size: 0.95rem;
+      font-size: 0.92rem;
       background: #fff;
       color: var(--text);
     }
@@ -101,7 +116,8 @@
       color: var(--text);
       border: 1px solid var(--border);
     }
-    button:hover { opacity: 0.92; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button:hover:not(:disabled) { opacity: 0.92; }
 
     .table-wrap {
       background: var(--card);
@@ -132,6 +148,15 @@
     .loss { background: var(--loss-bg); color: var(--loss-tx); }
     .other { background: #e2e8f0; color: #334155; }
     .muted { color: var(--muted); font-size: 0.85rem; }
+    .legend {
+      margin-top: 12px;
+      padding: 10px 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
 
     footer {
       max-width: 1160px;
@@ -189,7 +214,20 @@
       <div class="h2h-summary" id="h2hSummary">Pilih lawan untuk melihat rekor pertemuan Indonesia.</div>
     </section>
 
-    <div class="muted" id="infoText" style="margin-bottom: 8px;">Memuat data...</div>
+    <div class="toolbar">
+      <div class="muted" id="infoText">Memuat data...</div>
+      <div class="pager">
+        <select id="pageSize" aria-label="Jumlah baris per halaman">
+          <option value="50" selected>50 / halaman</option>
+          <option value="100">100 / halaman</option>
+          <option value="200">200 / halaman</option>
+          <option value="all">Semua</option>
+        </select>
+        <button id="prevPage" class="secondary" type="button">Sebelumnya</button>
+        <span class="muted" id="pageInfo">Hal 1 / 1</span>
+        <button id="nextPage" class="secondary" type="button">Berikutnya</button>
+      </div>
+    </div>
 
     <div class="table-wrap">
       <table>
@@ -207,6 +245,10 @@
         <tbody id="tbody"></tbody>
       </table>
     </div>
+
+    <div class="legend">
+      <strong>Catatan arsip:</strong> <code>P.S.S.I.</code> merujuk pada penyebutan awal timnas Indonesia; skor <code>w/o</code> atau <code>o/w</code> (walkover/tidak bertanding) ditandai <code>-</code> pada kolom Hasil dan tidak dihitung ke Menang/Seri/Kalah.
+    </div>
   </main>
 
   <footer>
@@ -216,6 +258,7 @@
   <script>
     const CSV_URL = "pertandingan.csv";
     let rows = [];
+    let currentPage = 1;
 
     const elQ = document.getElementById("q");
     const elYearFrom = document.getElementById("yearFrom");
@@ -226,16 +269,29 @@
     const elClearOpp = document.getElementById("clearOppBtn");
     const elH2h = document.getElementById("h2hSummary");
     const elReset = document.getElementById("resetBtn");
+    const elPageSize = document.getElementById("pageSize");
+    const elPrevPage = document.getElementById("prevPage");
+    const elNextPage = document.getElementById("nextPage");
+    const elPageInfo = document.getElementById("pageInfo");
     const elTbody = document.getElementById("tbody");
     const elInfo = document.getElementById("infoText");
 
     function norm(v) {
-      return (v || "").toString().trim();
+      const s = (v ?? "").toString().trim();
+      return s === "-" ? "" : s;
     }
 
     function extractYear(tanggal) {
       const m = tanggal.match(/\b(19\d{2}|20\d{2})\b/);
       return m ? parseInt(m[1], 10) : null;
+    }
+
+    function getEra(year) {
+      if (year === null) return "";
+      if (year < 1950) return "1937–1949";
+      if (year < 1970) return "1950–1969";
+      if (year < 2000) return "1970–1999";
+      return "2000–2023";
     }
 
     function isIndo(team) {
@@ -261,158 +317,4 @@
       if (!t1Indo && !t2Indo) return { code: "other", label: "-" };
 
       const indoGoals = t1Indo ? g1 : g2;
-      const oppGoals = t1Indo ? g2 : g1;
-
-      if (indoGoals > oppGoals) return { code: "win", label: "Menang" };
-      if (indoGoals < oppGoals) return { code: "loss", label: "Kalah" };
-      return { code: "draw", label: "Seri" };
-    }
-
-    function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, s => ({
-        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-      }[s]));
-    }
-
-    function render() {
-      const q = norm(elQ.value).toLowerCase();
-      const yFrom = elYearFrom.value ? parseInt(elYearFrom.value, 10) : null;
-      const yTo = elYearTo.value ? parseInt(elYearTo.value, 10) : null;
-      const status = elStatus.value;
-      const era = elEra.value;
-      const opp = elOpp.value;
-
-      const filtered = rows.filter(r => {
-        if (status && r.status !== status) return false;
-        if (era && r.era !== era) return false;
-        if (yFrom !== null && (r.year === null || r.year < yFrom)) return false;
-        if (yTo !== null && (r.year === null || r.year > yTo)) return false;
-        if (opp && r.opponent !== opp) return false;
-        if (!q) return true;
-        const hay = `${r.tanggal} ${r.era} ${r.t1} ${r.skor} ${r.t2} ${r.lokasi} ${r.kompetisi} ${r.catatan} ${r.status}`.toLowerCase();
-        return hay.includes(q);
-      });
-
-      let win = 0, draw = 0, loss = 0;
-      const html = filtered.map(r => {
-        const res = getResult(r.t1, r.skor, r.t2);
-        if (res.code === "win") win++;
-        else if (res.code === "draw") draw++;
-        else if (res.code === "loss") loss++;
-
-        const meta = [r.kompetisi, r.lokasi].filter(Boolean).join(" • ");
-        const note = r.catatan ? `<div class="muted">${escapeHtml(r.catatan)}</div>` : "";
-        return `
-          <tr>
-            <td>${escapeHtml(r.no)}</td>
-            <td style="white-space:nowrap;">${escapeHtml(r.tanggal)}</td>
-            <td><strong>${escapeHtml(r.t1)}</strong> vs <strong>${escapeHtml(r.t2)}</strong></td>
-            <td style="white-space:nowrap;"><strong>${escapeHtml(r.skor)}</strong></td>
-            <td><span class="badge ${res.code}">${res.label}</span></td>
-            <td>${escapeHtml(meta)}${note}</td>
-            <td>${escapeHtml(r.status)}</td>
-          </tr>
-        `;
-      }).join("");
-
-      elTbody.innerHTML = html || `<tr><td colspan="7" class="muted">Tidak ada pertandingan yang cocok.</td></tr>`;
-      elInfo.textContent = `Menampilkan ${filtered.length} dari ${rows.length} pertandingan.`;
-      document.getElementById("stTotal").textContent = filtered.length;
-      document.getElementById("stWin").textContent = win;
-      document.getElementById("stDraw").textContent = draw;
-      document.getElementById("stLoss").textContent = loss;
-
-      if (opp) {
-        elH2h.innerHTML = `Rekor vs <strong>${escapeHtml(opp)}</strong> (pada filter aktif): <strong>${filtered.length}</strong> laga — <strong>${win}M</strong> / <strong>${draw}S</strong> / <strong>${loss}K</strong>`;
-      } else {
-        elH2h.textContent = "Pilih lawan untuk melihat rekor pertemuan Indonesia.";
-      }
-    }
-
-    function populateFilters(data) {
-      const eras = [...new Set(data.map(d => d.era).filter(Boolean))];
-      for (const e of eras) {
-        const opt = document.createElement("option");
-        opt.value = e;
-        opt.textContent = e;
-        elEra.appendChild(opt);
-      }
-
-      const years = [...new Set(data.map(d => d.year).filter(y => y !== null))].sort((a, b) => a - b);
-      for (const y of years) {
-        const o1 = document.createElement("option");
-        o1.value = y;
-        o1.textContent = y;
-        elYearFrom.appendChild(o1);
-
-        const o2 = document.createElement("option");
-        o2.value = y;
-        o2.textContent = y;
-        elYearTo.appendChild(o2);
-      }
-
-      const opps = [...new Set(data.map(d => d.opponent).filter(Boolean))].sort((a, b) => a.localeCompare(b, "id"));
-      for (const name of opps) {
-        const opt = document.createElement("option");
-        opt.value = name;
-        opt.textContent = name;
-        elOpp.appendChild(opt);
-      }
-    }
-
-    Papa.parse(CSV_URL, {
-      download: true,
-      header: true,
-      skipEmptyLines: true,
-      complete: (res) => {
-        rows = res.data.map((d, idx) => {
-          const vals = Object.values(d);
-          const tanggal = norm(d["Tanggal (Bahasa Indonesia)"] ?? d["Tanggal"] ?? vals[1]);
-          const t1 = norm(d["Tim Tuan Rumah / Tim 1"] ?? d["Tim 1"] ?? vals[3]);
-          const t2 = norm(d["Tim Tamu / Tim 2"] ?? d["Tim 2"] ?? vals[5]);
-          return {
-            no: norm(d["No"] ?? vals[0] ?? (idx + 1)),
-            tanggal,
-            year: extractYear(tanggal),
-            era: norm(d["Era / Bagian"] ?? vals[2]),
-            t1,
-            skor: norm(d["Skor"] ?? vals[4]),
-            t2,
-            opponent: getOpponent(t1, t2),
-            lokasi: norm(d["Lokasi (Venue)"] ?? d["Lokasi"] ?? vals[6]),
-            kompetisi: norm(d["Kompetisi"] ?? vals[7]),
-            catatan: norm(d["Catatan / Keterangan"] ?? d["Keterangan"] ?? vals[8]),
-            status: norm(d["Status (Resmi / Non-Resmi)"] ?? d["Status"] ?? vals[9]),
-          };
-        });
-        populateFilters(rows);
-        render();
-      },
-      error: (err) => {
-        elInfo.textContent = "Gagal memuat pertandingan.csv. Pastikan file berada di folder yang sama dan dibuka lewat server/hosting.";
-        console.error(err);
-      }
-    });
-
-    for (const el of [elQ, elYearFrom, elYearTo, elStatus, elEra, elOpp]) {
-      el.addEventListener("input", render);
-      el.addEventListener("change", render);
-    }
-
-    elClearOpp.addEventListener("click", () => {
-      elOpp.value = "";
-      render();
-    });
-
-    elReset.addEventListener("click", () => {
-      elQ.value = "";
-      elYearFrom.value = "";
-      elYearTo.value = "";
-      elStatus.value = "";
-      elEra.value = "";
-      elOpp.value = "";
-      render();
-    });
-  </script>
-</body>
-</html>
+      const oppGoals = t1Indo ? g2 : g
